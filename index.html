@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gel Band Analyzer</title>
+<style>
+body{margin:6vh auto;width:min(92%,900px);background:#f1f5f5;color:#173338;font:16px/1.5 system-ui}
+section,article{background:white;padding:22px;border-radius:15px;border:1px solid #dae5e5}
+h1{letter-spacing:-1.5px;margin:6px 0 20px;font-size:36px}
+small{color:#147269;letter-spacing:2px;font-weight:700}
+button,::file-selector-button{background:#145e59;color:white;padding:11px 16px;border:none;border-radius:8px;cursor:pointer;margin-right:10px}
+button{float:right}input{max-width:70%}
+canvas{width:100%;display:block;touch-action:none;cursor:crosshair}
+main{display:flex;gap:12px;margin:15px 0;flex-wrap:wrap}
+article{flex:1;min-width:140px}
+b{display:block;font-size:23px}
+p{color:#456166}
+</style>
+<small>PROTEIN DENSITOMETRY</small>
+<h1>Gel Band Analyzer</h1>
+<section>
+<button id="reset">Reset boxes</button>
+<input type="file" id="file" accept=".jpg,.jpeg,.tiff,.tif">
+<p id="hint" role="status">Upload an unmarked JPG or TIFF with dark bands on a light gel.</p>
+<canvas id="gel" height="0"></canvas>
+</section>
+<main>
+<article style="color:#ac4800">A · Orange reference<b id="a">—</b></article>
+<article style="color:#7324a0">B · Purple band<b id="b">—</b></article>
+<article>B compared with A<b id="diff">—</b></article>
+</main>
+<p>Values show background-corrected integrated intensity in arbitrary units. Keep dashed strips on clear gel. Each box includes every band inside it.</p>
+<script>
+const $=id=>document.getElementById(id), c=$('gel'), ctx=c.getContext('2d')
+let img, file, start, A, B, version=0
+function hint(s){$('hint').textContent=s}
+function clearResults(){
+ version++
+ for(const id of ['a','b','diff']) $(id).textContent='—'
+}
+function draw(){
+ if(!img)return
+ ctx.drawImage(img,0,0)
+ for(const box of [A,B]){
+  if(!box)continue
+  const [x,y,w,h]=box,s=Math.max(1,Math.floor(h/4))
+  ctx.strokeStyle=box===A?'#ff7100':'#9221da'
+  ctx.lineWidth=Math.max(1,2*c.width/c.clientWidth)
+  ctx.strokeRect(x,y,w,h)
+  ctx.setLineDash([3*ctx.lineWidth,2*ctx.lineWidth])
+  for(const t of [y-s,y+h])ctx.strokeRect(x,t,w,s)
+  ctx.setLineDash([])
+ }
+}
+$('reset').onclick=()=>{
+ start=A=B=null;clearResults();draw()
+ if(img)hint('Drag a box around the first band (orange reference).')
+}
+async function request(path){
+ const r=await fetch(path,{method:'POST',body:file})
+ if(!r.ok)throw Error(await r.text())
+ return r
+}
+$('file').onchange=async e=>{
+ file=e.target.files[0];img=null;c.height=0;$('reset').click()
+ const token=version
+ hint('Loading gel…')
+ try{
+  const bitmap=await createImageBitmap(await (await request('/preview')).blob())
+  if(token!==version)return
+  img=bitmap;c.width=img.width;c.height=img.height;$('reset').click()
+ }catch(err){if(token===version)hint(err.message)}
+}
+function point(e){
+ const r=c.getBoundingClientRect()
+ return [Math.round((e.clientX-r.left)*c.width/r.width),Math.round((e.clientY-r.top)*c.height/r.height)]
+}
+c.onpointerdown=async e=>{
+ if(!img||!e.isPrimary)return
+ const [x,y]=point(e)
+ if(!A){start=[x,y];c.setPointerCapture(e.pointerId);return}
+ const [,,w,h]=A
+ B=[x-Math.floor(w/2),y-Math.floor(h/2),w,h]
+ draw();clearResults();const token=version
+ hint('Measuring…')
+ try{
+  const [a,b,d]=await (await request('/measure?box='+[...A,...B.slice(0,2)].join(','))).json()
+  if(token!==version)return
+  $('a').textContent=a.toLocaleString();$('b').textContent=b.toLocaleString()
+  $('diff').textContent=d===null?'Unavailable':d===0?'Equal':Math.abs(d).toFixed(1)+'% '+(d>0?'stronger':'weaker')
+  hint(d===null?'Check background and reference signal.':'Click to move B, or reset to redraw A.')
+ }catch(err){if(token===version)hint(err.message)}
+}
+c.onpointermove=e=>{
+ if(!start)return
+ const [x,y]=point(e),[u,v]=start
+ A=[Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v)]
+ draw()
+}
+c.onpointerup=e=>{
+ if(!start)return
+ c.onpointermove(e);start=null
+ const [x,y,w,h]=A,s=Math.max(1,Math.floor(h/4))
+ if(w<2||h<2||x<0||x+w>c.width||y<s||y+h+s>c.height){
+  $('reset').click();hint('Redraw A with room for both background strips.');return
+ }
+ hint('Click the center of the second band to place the matching purple box.')
+}
+c.onpointercancel=()=>$('reset').click()
+</script>
