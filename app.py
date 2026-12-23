@@ -36,6 +36,22 @@ def compare(image, x, y, w, h, u, v):
     return [a, b, 100 * (b-a) / a if a > 0 and b >= 0 else None]
 
 
+def normalize(image, boxes):
+    """Alternating target and loading control, one pair per sample."""
+    if not boxes or len(boxes) % 2:
+        raise ValueError("Select both bands for every sample.")
+    rows = []
+    for i in range(0, len(boxes), 2):
+        target, reference = (measure(image, *box) for box in boxes[i:i+2])
+        if reference <= 0 or target < 0 or (i == 0 and target == 0):
+            raise ValueError(f"Check sample {i//2+1}. Reference and baseline must be positive. Check background strips.")
+        ratio = target / reference
+        if i == 0:
+            baseline = ratio
+        rows.append([target, reference, ratio, ratio / baseline])
+    return rows
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, data, mime, status=200):
         self.send_response(status)
@@ -44,9 +60,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path != "/":
+        if self.path not in ("/", "/multi"):
             return self.send_error(404)
-        self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
+        self.reply(Path(__file__).with_name("multi.html" if self.path == "/multi" else "index.html").read_bytes(), "text/html; charset=utf-8")
 
     def do_POST(self):
         try:
@@ -61,7 +77,11 @@ class Handler(BaseHTTPRequestHandler):
                 image.save(buf, format="PNG")
                 return self.reply(buf.getvalue(), "image/png")
             params = parse_qs(urlsplit(self.path).query)
-            result = compare(image, *map(int, params["box"][0].split(",")))
+            boxes = [list(map(int, box.split(","))) for box in params["box"]]
+            if urlsplit(self.path).path == "/normalize":
+                result = normalize(image, boxes)
+            else:
+                result = compare(image, *boxes[0])
             self.reply(json.dumps(result).encode(), "application/json")
         except ValueError as error:
             self.reply(str(error).encode(), "text/plain", 400)

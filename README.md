@@ -38,3 +38,14 @@ Run `python -m unittest` for calculation tests. Please try the sample using only
 ## Development
 
 I described the workflow in this README and used AI to generate the Python code and browser interface.
+
+## Compare several treatments or strains
+
+After starting the app, select **Compare multiple samples with reference proteins** or open http://127.0.0.1:8000/multi.
+
+1. Upload one gel. Use lanes.tif for a three-sample demonstration.
+2. Start with the control lane. Draw a tight rectangle around the upper left target band. Click the center of the lower left reference band. All subsequent boxes match the first in size.
+3. Repeat with the middle and right lanes, clicking the upper then lower band in each. Keep dashed background strips free of other bands. Undo removes the last box. Reset clears the analysis.
+4. Edit the sample names to label your treatments or strains. Download the graph as a PNG before leaving the page.
+
+Each lane's corrected target intensity is divided by its own corrected reference intensity. This ratio is divided by the first lane's ratio. The demo gives 1×, 1.5× and 0.5× (50% higher and 50% lower than control). Use a stable reference protein across samples. A zero or negative reference cannot be used. A very faint reference can make ratios unreliable. The chart shows individual lanes without replicate averaging or statistical tests.

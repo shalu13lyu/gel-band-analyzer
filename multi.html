@@ -1,0 +1,165 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gel Band Analyzer</title>
+<style>
+body{margin:6vh auto;width:min(92%,900px);background:#f1f5f5;color:#173338;font:16px/1.5 system-ui}
+section,article{background:white;padding:22px;border-radius:15px;border:1px solid #dae5e5}
+h1{letter-spacing:-1.5px;margin:6px 0 20px;font-size:36px}
+small{color:#147269;letter-spacing:2px;font-weight:700}
+button,::file-selector-button{background:#145e59;color:white;padding:11px 16px;border:none;border-radius:8px;cursor:pointer;margin-right:10px}
+button{float:right}input{max-width:70%}
+canvas{width:100%;display:block;touch-action:none;cursor:crosshair}
+main{display:flex;gap:12px;margin:15px 0;flex-wrap:wrap}
+article{flex:1;min-width:140px}
+b{display:block;font-size:23px}
+p{color:#456166}
+</style>
+<style>
+button{float:none;margin:4px;padding:10px 14px}
+a{color:#145e59}
+table{width:100%;border-collapse:collapse;text-align:right}
+td,th{padding:8px;border-bottom:1px solid #dae5e5}
+td:first-child,th:first-child{text-align:left}
+td input{max-width:160px;width:30vw;font:inherit;padding:6px}
+#chart{height:auto}
+#hint{font-weight:600;color:#145e59}
+</style>
+<a href="/">← Two-band comparison</a>
+<h1>Compare gel lanes</h1>
+<section>
+<input type="file" id="file" accept=".jpg,.jpeg,.tif,.tiff">
+<button id="undo">Undo last box</button><button id="reset">Reset</button>
+<p>Draw the first target box. Then click each band's center in order, pairing each target with its own reference in the same lane. Keep dashed strips on clear gel.</p>
+<p id="hint" role="status">Choose a JPG or TIFF. Try lanes.tif to start.</p>
+<canvas id="gel" height="0"></canvas>
+</section>
+<h2>Sample measurements</h2>
+<p>Rename each sample below. The first sample sets the 1× baseline. Intensities are background-corrected, in arbitrary units.</p>
+<section style="overflow:auto">
+<table><thead><tr><th>Sample</th><th style="color:#a34900">Target</th><th style="color:#7324a0">Reference</th><th>Target / Ref.</th><th>Relative</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="message" role="status"></p>
+<canvas id="chart" height="0" aria-label="Relative protein signal by sample"></canvas>
+<button id="save" disabled>Download graph · PNG</button>
+</section>
+<script>
+const $=id=>document.getElementById(id), c=$('gel'), ctx=c.getContext('2d')
+const chart=$('chart'), g=chart.getContext('2d')
+let img,file,boxes=[],names=[],data=[],start,revision=0,loadId=0
+function hint(s){$('hint').textContent=s}
+function guide(){
+ const n=boxes.length
+ hint(!img?'Choose a JPG or TIFF.':!n?'Draw the target box for sample 1.':
+ n%2?'Click the reference protein for sample '+(n+1)/2+'.':
+ 'Sample '+n/2+' complete. Click the next target or view results below.')
+}
+function draw(extra){
+ if(!img)return
+ ctx.drawImage(img,0,0)
+ const scale=c.width/c.clientWidth
+ ;(extra?[...boxes,extra]:boxes).forEach(([x,y,w,h],i)=>{
+  const s=Math.max(1,Math.floor(h/4))
+  ctx.strokeStyle=ctx.fillStyle=i%2?'#8420c4':'#dc5600'
+  ctx.lineWidth=2*scale
+  ctx.strokeRect(x,y,w,h)
+  ctx.setLineDash([5*scale,3*scale])
+  for(const top of [y-s,y+h])ctx.strokeRect(x,top,w,s)
+  ctx.setLineDash([])
+  ctx.font='bold '+14*scale+'px sans-serif'
+  ctx.fillText((i%2?'R':'T')+(Math.floor(i/2)+1),x,y-s-2*scale)
+ })
+}
+function graph(){
+ $('save').disabled=!data.length
+ chart.width=1200;chart.height=data.length?130+data.length*76:0
+ if(!data.length)return
+ g.fillStyle='white';g.fillRect(0,0,chart.width,chart.height)
+ g.fillStyle='#173338';g.font='bold 32px sans-serif'
+ g.fillText('Relative protein signal',20,42)
+ g.font='23px sans-serif'
+ g.fillText('Target / reference, relative to '+names[0]+' (1×)',20,83,1140)
+ const max=Math.max(...data.map(r=>r[3]))
+ data.forEach((r,i)=>{
+  const y=118+i*76,w=670*r[3]/max
+  g.fillStyle='#173338';g.fillText(names[i],20,y+29,300)
+  g.fillStyle=i?'#15766b':'#526778';g.fillRect(340,y,w,42)
+  g.fillStyle='#173338';g.fillText(fmt(r[3])+'×',354+w,y+29,160)
+ })
+}
+function fmt(x){return x.toLocaleString('en-US',{maximumSignificantDigits:5})}
+function render(){
+ $('rows').replaceChildren()
+ for(let i=0;i<Math.ceil(boxes.length/2);i++){
+  const row=$('rows').insertRow(), input=document.createElement('input')
+  names[i]??=i?'Sample '+(i+1):'Control'
+  input.value=names[i];input.maxLength=40
+  input.setAttribute('aria-label','Sample '+(i+1))
+  input.oninput=()=>{names[i]=input.value;graph()}
+  row.insertCell().append((i+1)+' ',input)
+  for(let j=0;j<4;j++)row.insertCell().textContent=data[i]?fmt(data[i][j])+(j===3?'×':''):'—'
+ }
+ graph()
+}
+async function request(path){
+ const res=await fetch(path,{method:'POST',body:file})
+ if(!res.ok)throw Error(await res.text())
+ return res
+}
+async function update(){
+ const id=++revision
+ data=[];draw();guide();render()
+ const msg=$('message')
+ msg.textContent=''
+ if(!boxes.length||boxes.length%2)return
+ msg.textContent='Calculating…'
+ try{
+  const result=await (await request('/normalize?'+boxes.map(b=>'box='+b.join(',')).join('&'))).json()
+  if(id!==revision)return
+  data=result;msg.textContent='';render()
+ }catch(e){if(id===revision)msg.textContent=e.message}
+}
+$('reset').onclick=()=>{boxes=[];names=[];start=null;update()}
+$('undo').onclick=()=>{boxes.pop();start=null;update()}
+$('file').onchange=async e=>{
+ const id=++loadId
+ file=e.target.files[0];img=null;c.height=0;$('reset').click()
+ if(!file)return
+ hint('Loading…')
+ try{
+  const bitmap=await createImageBitmap(await (await request('/preview')).blob())
+  if(id!==loadId)return
+  img=bitmap;c.width=img.width;c.height=img.height;update()
+ }catch(e){if(id===loadId)hint(e.message)}
+}
+function point(e){
+ const r=c.getBoundingClientRect()
+ return [Math.round((e.clientX-r.left)*c.width/r.width),Math.round((e.clientY-r.top)*c.height/r.height)]
+}
+function add(box){
+ const [x,y,w,h]=box,s=Math.max(1,Math.floor(h/4))
+ if(w<2||h<2||x<0||x+w>c.width||y<s||y+h+s>c.height){
+  draw();hint('Retry with room above and below the band.');return
+ }
+ if(boxes.some(([u,v])=>Math.abs(x-u)<w&&Math.abs(y-v)<h)){
+  hint('Boxes overlap. Choose a separate band.');return
+ }
+ boxes.push(box);update()
+}
+c.onpointerdown=e=>{
+ if(!img||!e.isPrimary)return
+ if(!boxes.length){start=point(e);c.setPointerCapture(e.pointerId);return}
+ const [x,y]=point(e),[,,w,h]=boxes[0]
+ add([x-Math.floor(w/2),y-Math.floor(h/2),w,h])
+}
+function rect(e){
+ const [x,y]=point(e),[u,v]=start
+ return [Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v)]
+}
+c.onpointermove=e=>{if(start)draw(rect(e))}
+c.onpointerup=e=>{if(start){const b=rect(e);start=null;add(b)}}
+c.onpointercancel=()=>{start=null;draw()}
+$('save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=chart.toDataURL();a.download='relative-protein-signal.png';a.click()
+}
+</script>
